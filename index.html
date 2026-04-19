@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html>
+<head>
+ <link rel="manifest" href="manifest.json">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+ <title>Welcome to Muhin Worlds</title>
+  <style>
+    body { margin:0; overflow:hidden; background:#87CEEB; }
+    canvas { display:block; }
+    #hud {
+      position:absolute;
+      top:10px; left:10px;
+      color:white;
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+      pointer-events: none;
+    }
+    .game-over {
+      position: absolute;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      color: white;
+      text-align: center;
+      background: rgba(0,0,0,0.7);
+      padding: 20px;
+      border-radius: 10px;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+
+<canvas id="c"></canvas>
+<div id="hud"></div>
+<div id="gameOver" class="game-over">
+  <h1>GAME OVER</h1>
+  <p id="finalScore"></p>
+  <p>Press <strong>'R'</strong> to Restart</p>
+</div>
+
+<script>
+
+const c = document.getElementById("c");
+const ctx = c.getContext("2d");
+const hud = document.getElementById("hud");
+const goScreen = document.getElementById("gameOver");
+
+c.width = innerWidth;
+c.height = innerHeight;
+
+let game, terrain = [], coins = [], trees = [], people = [], birds = [], particles = [];
+let keys = {};
+
+window.onkeydown = e => {
+    keys[e.key] = true;
+    if (!game.alive && (e.key.toLowerCase() === "r")) start();
+};
+window.onkeyup = e => keys[e.key] = false;
+
+function start() {
+    goScreen.style.display = "none";
+    game = {
+        x: 200, y: 200,
+        vx: 0, vy: 0,
+        fuel: 100,
+        score: 0,
+        camera: 0,
+        alive: true,
+        flying: false,
+        boosting: false,
+        angle: 0,
+        wheel: 0
+    };
+
+    terrain = []; coins = []; trees = []; people = []; birds = []; particles = [];
+
+    // Generate World (50,000 pixels of content)
+    for (let i = 0; i < 5000; i++) {
+        let x = i * 10;
+        let y = Math.sin(i * 0.1) * 40 + Math.sin(i * 0.02) * 100 + c.height / 1.5;
+        terrain.push(y);
+
+        // Randomly spawn entities
+        if (Math.random() < 0.04) coins.push({ x, y: y - 40, used: false });
+        
+        if (Math.random() < 0.08) {
+            trees.push({ 
+                x, y, 
+                color: `hsl(${100 + Math.random() * 30}, 60%, ${20 + Math.random() * 20}%)`,
+                size: 15 + Math.random() * 10 
+            });
+        }
+
+        if (Math.random() < 0.02) {
+            people.push({
+                x, y,
+                dir: Math.random() < 0.5 ? -1 : 1,
+                step: 0,
+                color: `hsl(${Math.random() * 360}, 70%, 50%)`
+            });
+        }
+
+        if (Math.random() < 0.01) {
+            birds.push({
+                x, y: 50 + Math.random() * 200,
+                sp: 1 + Math.random() * 2,
+                wingPhase: Math.random() * Math.PI
+            });
+        }
+    }
+}
+
+function ground(x) {
+    let index = Math.floor(x / 10);
+    return terrain[index] || c.height;
+}
+
+function update() {
+    if (!game.alive) return;
+
+    let accel = keys["ArrowRight"];
+    let brake = keys["ArrowLeft"];
+    let fly = keys["ArrowUp"] && game.fuel > 0;
+    let boost = keys[" "] && game.fuel > 0;
+
+    game.flying = fly;
+    game.boosting = boost;
+
+    let currentPower = game.boosting ? 0.8 : 0.25;
+    if (game.boosting) game.fuel -= 0.15;
+
+    if (accel) {
+        game.vx += game.flying ? currentPower * 1.3 : currentPower;
+        game.fuel -= 0.04;
+    }
+    if (brake) game.vx -= 0.4;
+    
+    game.vx *= 0.98;
+
+    if (game.flying) {
+        game.vy -= 0.6;
+        game.fuel -= 0.1;
+        if (Math.random() > 0.5) {
+            particles.push({ x: game.x - 10, y: game.y + 10, vx: -2, vy: 3, life: 1, color: 'orange' });
+        }
+    } else {
+        game.vy += 0.6;
+    }
+
+    if (game.boosting && Math.random() > 0.2) {
+        particles.push({ 
+            x: game.x - 20, y: game.y + 5, 
+            vx: -5 - Math.random() * 5, vy: (Math.random() - 0.5) * 4, 
+            life: 1, color: '#3498db' 
+        });
+    }
+
+    game.x += game.vx;
+    game.y += game.vy;
+
+    let g = ground(game.x);
+    if (game.y > g - 15) {
+        game.y = g - 15;
+        game.vy = 0;
+    }
+
+    let a1 = ground(game.x - 5);
+    let a2 = ground(game.x + 5);
+    game.angle = game.flying ? -0.15 : Math.atan2(a2 - a1, 10);
+    game.wheel += game.vx * 0.2;
+
+    // Entity Logic
+    birds.forEach(b => {
+        b.x += b.sp;
+        b.wingPhase += 0.15;
+    });
+
+    people.forEach(p => {
+        p.x += p.dir * 0.4;
+        p.y = ground(p.x);
+        p.step += 0.15;
+    });
+
+    // Collision
+    coins.forEach(coin => {
+        if (!coin.used && Math.hypot(coin.x - game.x, coin.y - game.y) < 30) {
+            coin.used = true;
+            game.score += 100;
+            game.fuel = Math.min(100, game.fuel + 20);
+        }
+    });
+
+    if (game.fuel <= 0 && Math.abs(game.vx) < 0.1) {
+        game.alive = false;
+        goScreen.style.display = "block";
+    }
+
+    game.camera += (game.x - game.camera - 200) * 0.1;
+    game.score += Math.abs(game.vx) * 0.05;
+
+    particles.forEach(p => { p.x += p.vx; p.y += p.vy; p.life -= 0.03; });
+    particles = particles.filter(p => p.life > 0);
+}
+
+function draw() {
+    ctx.clearRect(0, 0, c.width, c.height);
+
+    // 1. Draw Trees (Background)
+    trees.forEach(t => {
+        let x = t.x - game.camera;
+        if (x > -50 && x < c.width + 50) {
+            ctx.fillStyle = "#5d4037";
+            ctx.fillRect(x - 3, t.y - 20, 6, 20);
+            ctx.fillStyle = t.color;
+            ctx.beginPath(); ctx.arc(x, t.y - 25, t.size, 0, Math.PI * 2); ctx.fill();
+        }
+    });
+
+    // 2. Draw People
+    people.forEach(p => {
+        let x = p.x - game.camera;
+        if (x > -50 && x < c.width + 50) {
+            ctx.save();
+            ctx.translate(x, p.y - 15);
+            ctx.fillStyle = p.color;
+            ctx.fillRect(-3, 0, 6, 10); // Body
+            ctx.fillStyle = "peachpuff";
+            ctx.beginPath(); ctx.arc(0, -3, 4, 0, Math.PI * 2); ctx.fill(); // Head
+            // Moving legs
+            ctx.strokeStyle = "black";
+            ctx.beginPath();
+            ctx.moveTo(0, 10); ctx.lineTo(Math.sin(p.step) * 5, 15);
+            ctx.moveTo(0, 10); ctx.lineTo(-Math.sin(p.step) * 5, 15);
+            ctx.stroke();
+            ctx.restore();
+        }
+    });
+
+    // 3. Draw Birds
+    birds.forEach(b => {
+        let x = b.x - game.camera;
+        if (x > -50 && x < c.width + 50) {
+            let flap = Math.sin(b.wingPhase) * 8;
+            ctx.strokeStyle = "black";
+            ctx.beginPath();
+            ctx.moveTo(x - 8, b.y + flap);
+            ctx.lineTo(x, b.y);
+            ctx.lineTo(x + 8, b.y + flap);
+            ctx.stroke();
+        }
+    });
+
+    // 4. Draw Ground
+    ctx.beginPath();
+    ctx.moveTo(0, c.height);
+    for (let i = 0; i < c.width; i += 10) {
+        ctx.lineTo(i, ground(i + game.camera));
+    }
+    ctx.lineTo(c.width, c.height);
+    ctx.fillStyle = "#2d5a27";
+    ctx.fill();
+
+    // 5. Particles, Coins, and Car
+    particles.forEach(p => {
+        ctx.fillStyle = p.color;
+        ctx.globalAlpha = p.life;
+        ctx.fillRect(p.x - game.camera, p.y, 4, 4);
+    });
+    ctx.globalAlpha = 1;
+
+    ctx.fillStyle = "gold";
+    coins.forEach(cn => {
+        if (!cn.used) {
+            ctx.beginPath(); ctx.arc(cn.x - game.camera, cn.y, 8, 0, Math.PI * 2); ctx.fill();
+        }
+    });
+
+    // The Vehicle
+    ctx.save();
+    ctx.translate(200, game.y);
+    ctx.rotate(game.angle);
+    ctx.fillStyle = game.boosting ? "#f1c40f" : "#e74c3c";
+    ctx.fillRect(-20, -10, 40, 15);
+    ctx.fillStyle = "#3498db"; 
+    ctx.fillRect(5, -8, 10, 6);
+    if (!game.flying) {
+        ctx.fillStyle = "black";
+        ctx.beginPath(); ctx.arc(-12, 8, 7, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(12, 8, 7, 0, Math.PI * 2); ctx.fill();
+    } else {
+        ctx.fillStyle = "#95a5a6";
+        ctx.fillRect(-30, -2, 60, 4);
+    }
+    ctx.restore();
+
+    hud.innerHTML = `
+        <div style="font-size:24px">Score: ${Math.floor(game.score)}</div>
+        <div style="width:200px; height:15px; border:2px solid white; margin-top:5px">
+            <div style="width:${game.fuel}%; height:100%; background:${game.fuel < 30 ? 'red' : 'orange'}"></div>
+        </div>
+        <b>${game.boosting ? "BOOST!!" : (game.flying ? "FLYING" : "DRIVING")}</b>
+    `;
+}
+
+function loop() {
+    update();
+    draw();
+    requestAnimationFrame(loop);
+}
+
+start();
+loop();
+// Mobile Touch Logic
+c.addEventListener('touchstart', (e) => {
+    const touchX = e.touches[0].clientX;
+    if (touchX < innerWidth / 3) {
+        keys["ArrowLeft"] = true;  // Touch Left to Brake
+    } else if (touchX > (innerWidth * 2) / 3) {
+        keys["ArrowRight"] = true; // Touch Right to Gas
+    } else {
+        keys["ArrowUp"] = true;    // Touch Center to Fly
+    }
+    
+    // Restart on touch if dead
+    if (!game.alive) start();
+}, {passive: false});
+
+c.addEventListener('touchend', () => {
+    keys["ArrowLeft"] = false;
+    keys["ArrowRight"] = false;
+    keys["ArrowUp"] = false;
+});
+</script>
+</body>
+</html>
+{
+  "short_name": "MuhinWorlds",
+  "name": "Muhin Worlds: Adventure",
+  "icons": [
+    {
+      "src": "icon.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ],
+  "start_url": "index.html",
+  "background_color": "#87CEEB",
+  "theme_color": "#2d5a27",
+  "display": "standalone",
+  "orientation": "landscape"
+}
